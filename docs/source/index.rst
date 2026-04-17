@@ -43,6 +43,7 @@ Documentation
    designs/aibrix-kvcache-offloading-framework.rst
    designs/aibrix-autoscaler.rst
    designs/aibrix-engine-runtime.rst
+   designs/musa-support-design.rst
 
 .. toctree::
    :maxdepth: 1
@@ -66,6 +67,8 @@ Documentation
 
    development/development.rst
    development/release.rst
+   development/musa-support-test-plan.rst
+   development/musa-support-project-backlog.rst
 
 .. toctree::
    :maxdepth: 1

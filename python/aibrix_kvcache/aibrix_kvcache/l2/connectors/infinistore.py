@@ -23,6 +23,7 @@ import torch
 from validators import ipv4, ipv6
 
 from ... import envs
+from ...device_backend import get_device_backend
 from ...common import AsyncBase
 from ...common.absl_logging import getLogger
 from ...memory import MemoryRegion
@@ -31,6 +32,7 @@ from ...transport import HAS_RDMA_TRANSPORT_SUPPORT
 from . import Connector, ConnectorFeature
 
 logger = getLogger(__name__)
+DEVICE_BACKEND = get_device_backend()
 
 
 class InfiniStoreConnector(Connector[bytes, torch.Tensor], AsyncBase):
@@ -142,7 +144,11 @@ class InfiniStoreConnector(Connector[bytes, torch.Tensor], AsyncBase):
             assert len(dev_list) > 0, "RDMA auto-detect is not supported, "
             "AIBRIX_KV_CACHE_OL_INFINISTORE_VISIBLE_DEV_LIST MUST be set"
 
-        num_visible_gpus = torch.cuda.device_count()
+        if DEVICE_BACKEND is None:
+            raise RuntimeError(
+                "InfiniStore RDMA requires a GPU backend, got CPU target."
+            )
+        num_visible_gpus = DEVICE_BACKEND.device_count()
 
         dev_list = [
             dev_list[i % len(dev_list)] for i in range(num_visible_gpus)
@@ -153,7 +159,7 @@ class InfiniStoreConnector(Connector[bytes, torch.Tensor], AsyncBase):
         # GPUs and 2 RNICs, then GPU 0 to 3 are mapped to RNIC 0, and GPU
         # 4 to 7 are mapped to RNIC 1.
         factor = num_visible_gpus // len(dev_list)
-        gpu_idx = torch.cuda.current_device()
+        gpu_idx = DEVICE_BACKEND.current_device()
         rnic_idx = gpu_idx // factor
         dev_name = dev_list[rnic_idx]
         hint_gid_index_str = ""

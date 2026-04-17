@@ -43,6 +43,10 @@ from aibrix_kvcache.common.absl_logging import (
     log_every_n_seconds,
     log_if,
 )
+from aibrix_kvcache.device_backend import (
+    get_default_device_string,
+    get_device_backend,
+)
 from aibrix_kvcache.profiling import tag_wrapper
 
 from .aibrix_offloading_connector_type1 import (
@@ -68,6 +72,8 @@ if TYPE_CHECKING:
     from vllm.v1.request import Request
 
 logger = getLogger(__name__)
+DEVICE_BACKEND = get_device_backend()
+DEFAULT_DEVICE = get_default_device_string()
 
 OFFLOADING_CONNECTOR_SKIP_THRESHOLD = 8
 OFFLOADING_CONNECTOR_SUPPORTED_ATTN_BACKENDS = {
@@ -91,19 +97,20 @@ class AIBrixOffloadingConnectorWorker(AIBrixOffloadingConnectorWorkerType1):
             config,
             max_num_batched_tokens=config.scheduler_config.max_num_batched_tokens,
         )
+        assert DEVICE_BACKEND is not None and DEVICE_BACKEND.available
         # create streams on current device that are dedicated for sends and
         # recvs
-        self._send_stream = torch.cuda.Stream()
-        self._recv_stream = torch.cuda.Stream()
+        self._send_stream = DEVICE_BACKEND.make_stream()
+        self._recv_stream = DEVICE_BACKEND.make_stream()
         self._send_slot_mapping = torch.empty(
             config.scheduler_config.max_num_batched_tokens,
             dtype=torch.long,
-            device="cuda",
+            device=DEFAULT_DEVICE,
         )
         self._recv_slot_mapping = torch.empty(
             config.scheduler_config.max_num_batched_tokens,
             dtype=torch.long,
-            device="cuda",
+            device=DEFAULT_DEVICE,
         )
 
         self._allocated_kvcache_handles: dict[str, KVCacheHandle] = {}
@@ -337,7 +344,8 @@ class AIBrixOffloadingConnectorWorker(AIBrixOffloadingConnectorWorkerType1):
         if slot_mapping_offset == 0:
             return
 
-        with torch.cuda.stream(self._recv_stream):
+        assert DEVICE_BACKEND is not None and DEVICE_BACKEND.available
+        with DEVICE_BACKEND.stream_context(self._recv_stream):
             reshape_and_cache_multi_layer(
                 layer_tensors,
                 [self.layers_kv_caches[lid]],  # type: ignore[index]
@@ -428,11 +436,12 @@ class AIBrixOffloadingConnectorWorker(AIBrixOffloadingConnectorWorkerType1):
             return
 
         # wait for compute on current stream
-        curr_stream = torch.cuda.current_stream()
+        assert DEVICE_BACKEND is not None and DEVICE_BACKEND.available
+        curr_stream = DEVICE_BACKEND.current_stream()
         self._send_stream.wait_stream(curr_stream)
 
         # use send stream to carry out async copy from HBM to DRAM
-        with torch.cuda.stream(self._send_stream):
+        with DEVICE_BACKEND.stream_context(self._send_stream):
             reshape_and_offload_multi_layer(
                 layer_tensors,
                 [kv_layer],

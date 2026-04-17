@@ -1,14 +1,25 @@
 name: Python AIBrix KVCache Tests
 
 on:
+  workflow_dispatch:
+    inputs:
+      run_musa_lane:
+        description: "Run MUSA validation lane (requires self-hosted MUSA runner)"
+        required: false
+        default: false
+        type: boolean
+  schedule:
+    - cron: "0 3 * * 1"
   push:
     branches: [ "main", "release-*" ]
     paths:
       - 'python/aibrix_kvcache/**'
+      - '.github/workflows/python-aibrix-kvcache-tests.yml'
   pull_request:
     branches: [ "main" ]
     paths:
       - 'python/aibrix_kvcache/**'
+      - '.github/workflows/python-aibrix-kvcache-tests.yml'
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -45,3 +56,72 @@ jobs:
         run: |
           cd python/aibrix_kvcache/tests
           python -m pytest .
+
+  cuda-non-regression:
+    runs-on: ubuntu-latest
+    name: CUDA Non-Regression Gate
+    steps:
+      - name: Check out source repository
+        uses: actions/checkout@v4
+      - name: Set up Python environment 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify CUDA-coupled modules are backend-adapter based
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+
+          root = Path("python/aibrix_kvcache/aibrix_kvcache")
+          targets = [
+              root / "utils.py",
+              root / "l2/connectors/infinistore.py",
+              root / "integration/vllm/kv_connector/aibrix_offloading_connector_type1.py",
+              root / "integration/vllm/kv_connector/aibrix_offloading_connector_type2.py",
+              root / "integration/vllm/kv_connector/aibrix_pd_reuse_connector.py",
+          ]
+
+          forbidden = re.compile(r"torch\\.cuda|device=\\\"cuda\\\"|is_cuda")
+          failed = []
+          for path in targets:
+              text = path.read_text()
+              if forbidden.search(text):
+                  failed.append(str(path))
+
+          if failed:
+              print("Found forbidden CUDA-direct usage in:")
+              for item in failed:
+                  print(f" - {item}")
+              sys.exit(1)
+          print("CUDA non-regression static gate passed.")
+          PY
+
+  musa-validation:
+    name: MUSA Validation Lane
+    if: >
+      (github.event_name == 'workflow_dispatch' && inputs.run_musa_lane == true)
+      || github.event_name == 'schedule'
+    runs-on: [self-hosted, linux, musa]
+    continue-on-error: true
+    steps:
+      - name: Check out source repository
+        uses: actions/checkout@v4
+      - name: Set up Python environment 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          cd python/aibrix_kvcache
+          python -m pip install --upgrade pip
+          pip install -r requirements/build.txt -r requirements/dev.txt -r requirements/core.txt
+      - name: Build with MUSA target (environment-dependent)
+        run: |
+          cd python/aibrix_kvcache
+          AIBRIX_TARGET_DEVICE=musa pip install . -v
+      - name: Run adapter and integration subset
+        run: |
+          cd python/aibrix_kvcache/tests
+          python -m pytest test_device_backend.py -q

@@ -70,6 +70,10 @@ from aibrix_kvcache.metrics import (
     Metrics,
 )
 from aibrix_kvcache.profiling import tag_wrapper
+from aibrix_kvcache.device_backend import (
+    get_default_device_string,
+    get_device_backend,
+)
 from aibrix_kvcache.utils import perf_timer
 
 if TYPE_CHECKING:
@@ -82,6 +86,8 @@ if TYPE_CHECKING:
     from vllm.v1.request import Request
 
 logger = getLogger(__name__)
+DEVICE_BACKEND = get_device_backend()
+DEFAULT_DEVICE = get_default_device_string()
 
 OFFLOADING_CONNECTOR_SKIP_THRESHOLD = 8
 OFFLOADING_CONNECTOR_SUPPORTED_ATTN_BACKENDS = {
@@ -389,7 +395,7 @@ class AIBrixOffloadingConnectorCachedMeta:
         self.context_slot_mapping: Optional[torch.Tensor] = torch.empty(
             prompt_len,
             dtype=torch.long,
-            device="cuda",
+            device=DEFAULT_DEVICE,
         )
         self.context_slot_mapping_offset: int = 0
 
@@ -992,8 +998,9 @@ class AIBrixOffloadingConnectorWorker:
         ]
 
         if self._metrics.time_measurement_enabled:
-            start = torch.cuda.Event(enable_timing=True)
-            end = torch.cuda.Event(enable_timing=True)
+            assert DEVICE_BACKEND is not None and DEVICE_BACKEND.available
+            start = DEVICE_BACKEND.make_event(enable_timing=True)
+            end = DEVICE_BACKEND.make_event(enable_timing=True)
             start.record()
 
         seq_recv_len = 0
@@ -1142,8 +1149,9 @@ class AIBrixOffloadingConnectorWorker:
         ]
 
         if self._metrics.time_measurement_enabled:
-            start = torch.cuda.Event(enable_timing=True)
-            end = torch.cuda.Event(enable_timing=True)
+            assert DEVICE_BACKEND is not None and DEVICE_BACKEND.available
+            start = DEVICE_BACKEND.make_event(enable_timing=True)
+            end = DEVICE_BACKEND.make_event(enable_timing=True)
             start.record()
 
         total_sent = 0

@@ -24,10 +24,12 @@ const (
 
 	KVCacheAnnotationNodeAffinityKey     = "kvcache.orchestration.aibrix.ai/node-affinity-key"
 	KVCacheAnnotationNodeAffinityGPUType = "kvcache.orchestration.aibrix.ai/node-affinity-gpu-type"
+	KVCacheAnnotationTolerationKey       = "kvcache.orchestration.aibrix.ai/toleration-accelerator-key"
 	KVCacheAnnotationPodAffinityKey      = "kvcache.orchestration.aibrix.ai/pod-affinity-workload"
 	KVCacheAnnotationPodAntiAffinity     = "kvcache.orchestration.aibrix.ai/pod-anti-affinity"
 
 	KVCacheAnnotationNodeAffinityDefaultKey = "machine.cluster.vke.volcengine.com/gpu-name"
+	KVCacheAnnotationTolerationDefaultKey   = "nvidia.com/gpu"
 
 	// This config will be deprecated in future, users should specify kvcache backend directly.
 	KVCacheAnnotationMode = "kvcache.orchestration.aibrix.ai/mode"

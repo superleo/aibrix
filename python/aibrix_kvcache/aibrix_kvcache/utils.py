@@ -19,6 +19,8 @@ from contextlib import contextmanager
 
 import torch
 
+from .device_backend import get_device_backend
+
 
 def round_up(x: int, y: int) -> int:
     return ((x + y - 1) // y) * y
@@ -30,7 +32,7 @@ def round_down(x: int, y: int) -> int:
 
 def tensor_to_bytes(tensor: torch.Tensor) -> bytes:
     """Convert a PyTorch tensor (CPU/GPU) to raw bytes."""
-    if tensor.is_cuda:
+    if tensor.device.type != "cpu":
         tensor = tensor.cpu()  # Move to CPU if on GPU
     return tensor.view(torch.uint8).numpy().tobytes()
 
@@ -58,12 +60,14 @@ def cpu_perf_timer(enabled: bool = True):
         end = time.perf_counter()
 
 
-if torch.cuda.is_available():
+_device_backend = get_device_backend()
+
+if _device_backend is not None and _device_backend.available:
 
     @contextmanager
     def perf_timer():
-        start = torch.cuda.Event(enable_timing=True)
-        end = torch.cuda.Event(enable_timing=True)
+        start = _device_backend.make_event(enable_timing=True)
+        end = _device_backend.make_event(enable_timing=True)
 
         start.record()
         yield lambda: start.elapsed_time(end)

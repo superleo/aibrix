@@ -337,11 +337,17 @@ def _is_cpu() -> bool:
     return AIBRIX_TARGET_DEVICE == "cpu"
 
 
+def _is_musa() -> bool:
+    return AIBRIX_TARGET_DEVICE == "musa"
+
+
 def _is_xpu() -> bool:
     return AIBRIX_TARGET_DEVICE == "xpu"
 
 
 def _build_custom_ops() -> bool:
+    # Story 2.1 only wires target selection in setup flow. Custom-op
+    # compilation for MUSA is handled in backend-specific CMake work.
     return _is_cuda() or _is_hip() or _is_cpu()
 
 
@@ -473,6 +479,8 @@ def get_aibrix_version() -> str:
     elif _is_cpu():
         if AIBRIX_TARGET_DEVICE == "cpu":
             version += f"{sep}cpu"
+    elif _is_musa():
+        version += f"{sep}musa"
     elif _is_xpu():
         version += f"{sep}xpu"
     else:

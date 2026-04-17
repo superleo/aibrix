@@ -231,6 +231,10 @@ func buildVineyardDeployment(kvCache *orchestrationv1alpha1.KVCache) *appsv1.Dep
 	}
 
 	affinity := corev1.Affinity{}
+	tolerationKey := constants.KVCacheAnnotationTolerationDefaultKey
+	if key, ok := kvCache.Annotations[constants.KVCacheAnnotationTolerationKey]; ok && key != "" {
+		tolerationKey = key
+	}
 
 	if value, ok := kvCache.Annotations[constants.KVCacheAnnotationNodeAffinityGPUType]; ok {
 		matchKey := constants.KVCacheAnnotationNodeAffinityDefaultKey
@@ -365,7 +369,7 @@ func buildVineyardDeployment(kvCache *orchestrationv1alpha1.KVCache) *appsv1.Dep
 					Affinity: &affinity,
 					Tolerations: []corev1.Toleration{
 						{
-							Key:      "nvidia.com/gpu",
+							Key:      tolerationKey,
 							Operator: corev1.TolerationOpExists,
 							Effect:   corev1.TaintEffectNoSchedule,
 						},

@@ -5,6 +5,12 @@
 #include <torch/library.h>
 #include <torch/version.h>
 
+#if defined(AIBRIX_OP_DISPATCH_PRIVATE_USE1)
+constexpr auto kAIBRIXDispatchKey = torch::kPrivateUse1;
+#else
+constexpr auto kAIBRIXDispatchKey = torch::kCUDA;
+#endif
+
 // Note on op signatures:
 // The X_meta signatures are for the meta functions corresponding to op X.
 // They must be kept in sync with the signature for X. Generally, only
@@ -26,7 +32,7 @@ TORCH_LIBRARY_EXPAND(CONCAT(TORCH_EXTENSION_NAME, _cache_ops), cache_ops) {
       "                              str kv_cache_dtype,"
       "                              Tensor[] k_scales, Tensor[] v_scales,"
       "                              str layout) -> ()");
-  cache_ops.impl("reshape_and_cache_multi_layer", torch::kCUDA,
+  cache_ops.impl("reshape_and_cache_multi_layer", kAIBRIXDispatchKey,
                  &reshape_and_cache_multi_layer);
 
   cache_ops.def(
@@ -38,7 +44,7 @@ TORCH_LIBRARY_EXPAND(CONCAT(TORCH_EXTENSION_NAME, _cache_ops), cache_ops) {
       "                                str kv_cache_dtype,"
       "                                Tensor[] k_scales, Tensor[] v_scales,"
       "                                str layout) -> ()");
-  cache_ops.impl("reshape_and_offload_multi_layer", torch::kCUDA,
+  cache_ops.impl("reshape_and_offload_multi_layer", kAIBRIXDispatchKey,
                  &reshape_and_offload_multi_layer);
 }
 

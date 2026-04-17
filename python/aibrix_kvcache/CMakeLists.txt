@@ -15,6 +15,7 @@ cmake_minimum_required(VERSION 3.26)
 project(aibrix_extensions LANGUAGES CXX)
 
 set(AIBRIX_TARGET_DEVICE "cuda" CACHE STRING "Target device backend")
+set_property(CACHE AIBRIX_TARGET_DEVICE PROPERTY STRINGS "cuda" "musa" "cpu")
 message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
 message(STATUS "Target device: ${AIBRIX_TARGET_DEVICE}")
 
@@ -62,12 +63,6 @@ endif()
 #
 append_cmake_prefix_path("torch" "torch.utils.cmake_prefix_path")
 
-# Ensure the 'nvcc' command is in the PATH
-find_program(NVCC_EXECUTABLE nvcc)
-if (CUDA_FOUND AND NOT NVCC_EXECUTABLE)
-    message(FATAL_ERROR "nvcc not found")
-endif()
-
 #
 # Import torch cmake configuration.
 # Torch also imports CUDA (and partially HIP) languages with some customizations,
@@ -76,32 +71,33 @@ endif()
 #
 find_package(Torch REQUIRED)
 
-# Supported NVIDIA architectures.
-# This check must happen after find_package(Torch) because that's when CMAKE_CUDA_COMPILER_VERSION gets defined
-if(DEFINED CMAKE_CUDA_COMPILER_VERSION AND
-   CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.8)
-  set(CUDA_SUPPORTED_ARCHS "7.0;7.2;7.5;8.0;8.6;8.7;8.9;9.0;10.0;10.1;12.0")
-else()
-  set(CUDA_SUPPORTED_ARCHS "7.0;7.2;7.5;8.0;8.6;8.7;8.9;9.0")
-endif()
+if (AIBRIX_TARGET_DEVICE STREQUAL "cuda")
+  # Ensure the 'nvcc' command is in the PATH.
+  find_program(NVCC_EXECUTABLE nvcc)
+  if (CUDA_FOUND AND NOT NVCC_EXECUTABLE)
+    message(FATAL_ERROR "nvcc not found")
+  endif()
 
-#
-# Set up GPU language and check the torch version and warn if it isn't
-# what is expected.
-#
-if (CUDA_FOUND)
+  # Supported NVIDIA architectures.
+  # This check must happen after find_package(Torch) because that's when CMAKE_CUDA_COMPILER_VERSION gets defined
+  if(DEFINED CMAKE_CUDA_COMPILER_VERSION AND
+     CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.8)
+    set(CUDA_SUPPORTED_ARCHS "7.0;7.2;7.5;8.0;8.6;8.7;8.9;9.0;10.0;10.1;12.0")
+  else()
+    set(CUDA_SUPPORTED_ARCHS "7.0;7.2;7.5;8.0;8.6;8.7;8.9;9.0")
+  endif()
+
+  if (NOT CUDA_FOUND)
+    message(FATAL_ERROR "Can't find CUDA installation.")
+  endif()
   set(AIBRIX_GPU_LANG "CUDA")
+  set(AIBRIX_OP_DISPATCH_KEY "CUDA")
 
   if (NOT Torch_VERSION VERSION_EQUAL ${TORCH_SUPPORTED_VERSION_CUDA})
     message(WARNING "Pytorch version ${TORCH_SUPPORTED_VERSION_CUDA} "
       "expected for CUDA build, saw ${Torch_VERSION} instead.")
   endif()
-else()
-  message(FATAL_ERROR "Can't find CUDA installation.")
-endif()
 
-
-if(AIBRIX_GPU_LANG STREQUAL "CUDA")
   #
   # For cuda we want to be able to control which architectures we compile for on
   # a per-file basis in order to cut down on compile time. So here we extract
@@ -116,8 +112,17 @@ if(AIBRIX_GPU_LANG STREQUAL "CUDA")
   cuda_archs_loose_intersection(CUDA_ARCHS
     "${CUDA_SUPPORTED_ARCHS}" "${CUDA_ARCHS}")
   message(STATUS "CUDA supported target architectures: ${CUDA_ARCHS}")
+elseif(AIBRIX_TARGET_DEVICE STREQUAL "musa")
+  # MUSA CMake branch is explicit to keep backend selection deterministic.
+  # Kernel toolchain wiring is intentionally staged and tracked separately.
+  set(AIBRIX_GPU_LANG "MUSA")
+  set(AIBRIX_OP_DISPATCH_KEY "PrivateUse1")
+  message(STATUS "Configuring MUSA backend assumptions (custom-op toolchain staged).")
+elseif(AIBRIX_TARGET_DEVICE STREQUAL "cpu")
+  set(AIBRIX_GPU_LANG "CPU")
+  message(STATUS "CPU target selected: skipping GPU custom op extension.")
 else()
-  message(FATAL_ERROR "AIBrix ONLY supports CUDA.")
+  message(FATAL_ERROR "Unsupported AIBRIX_TARGET_DEVICE: ${AIBRIX_TARGET_DEVICE}")
 endif()
 
 #
@@ -125,7 +130,9 @@ endif()
 # `AIBRIX_GPU_LANG`.
 # The final set of arches is stored in `AIBRIX_GPU_FLAGS`.
 #
-get_torch_gpu_compiler_flags(AIBRIX_GPU_FLAGS ${AIBRIX_GPU_LANG})
+if(AIBRIX_GPU_LANG STREQUAL "CUDA" OR AIBRIX_GPU_LANG STREQUAL "HIP")
+  get_torch_gpu_compiler_flags(AIBRIX_GPU_FLAGS ${AIBRIX_GPU_LANG})
+endif()
 
 #
 # Set nvcc parallelism.
@@ -157,13 +164,20 @@ set(AIBRIX_EXT_SRC
   "csrc/cache_kernels.cu"
   "csrc/torch_bindings.cpp")
 
-message(STATUS "Enabling C extension.")
-define_gpu_extension_target(
-  _aibrix_C
-  DESTINATION aibrix_kvcache
-  LANGUAGE ${AIBRIX_GPU_LANG}
-  SOURCES ${AIBRIX_EXT_SRC}
-  COMPILE_FLAGS ${AIBRIX_GPU_FLAGS}
-  ARCHITECTURES ${AIBRIX_GPU_ARCHES}
-  USE_SABI 3
-  WITH_SOABI)
+if(AIBRIX_GPU_LANG STREQUAL "CUDA")
+  message(STATUS "Enabling C extension for CUDA.")
+  define_gpu_extension_target(
+    _aibrix_C
+    DESTINATION aibrix_kvcache
+    LANGUAGE ${AIBRIX_GPU_LANG}
+    SOURCES ${AIBRIX_EXT_SRC}
+    COMPILE_FLAGS ${AIBRIX_GPU_FLAGS}
+    ARCHITECTURES ${AIBRIX_GPU_ARCHES}
+    USE_SABI 3
+    WITH_SOABI)
+  target_compile_definitions(_aibrix_C PRIVATE AIBRIX_OP_DISPATCH_CUDA=1)
+elseif(AIBRIX_GPU_LANG STREQUAL "MUSA")
+  message(STATUS "MUSA target selected: custom op build will be enabled in staged toolchain integration.")
+elseif(AIBRIX_GPU_LANG STREQUAL "CPU")
+  message(STATUS "CPU target selected: no custom op extension target.")
+endif()
